@@ -7,10 +7,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import cross_validate
-from sklearn.pipeline import make_pipeline
+from sklearn.model_selection import GridSearchCV
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 DOSSIER = Path(__file__).parent
@@ -76,8 +77,9 @@ def preparer(train, test):
     return df[:len(prix)], prix
 
 
-# Mêmes modèles et réglages que la partie 3 du notebook.
+# Mêmes modèles et réglages que la partie 3 du notebook, plus une référence naïve.
 MODELES = {
+    'Référence (moyenne)': DummyRegressor(),
     'Régression Ridge': Ridge(alpha=150),
     'Forêt aléatoire': RandomForestRegressor(n_estimators=300, random_state=42),
     'Gradient Boosting': GradientBoostingRegressor(n_estimators=500, learning_rate=0.05, max_depth=3,
@@ -85,31 +87,47 @@ MODELES = {
 }
 
 MESURES = {
+    'RMSE ($)': 'neg_root_mean_squared_error',
+    'MAE ($)': 'neg_mean_absolute_error',
+    'R²': 'r2',
     'RMSE log': 'neg_root_mean_squared_log_error',
 }
 
 
-def comparer(X, prix, modeles=MODELES, cv=5):
+def comparer(X, prix, modeles=MODELES, cv=5, n_jobs=-2):
     """Une ligne par modèle et par pli ; les modèles apprennent log(1 + prix)."""
-    lignes = []
-    for nom, modele in modeles.items():
-        # Standardisation recalculée sur chaque pli d'apprentissage.
-        pipeline = TransformedTargetRegressor(make_pipeline(StandardScaler(), modele),
-                                              func=np.log1p, inverse_func=np.expm1)
-        scores = cross_validate(pipeline, X, prix, cv=cv, scoring=MESURES, n_jobs=cv, error_score='raise')
-        for pli in range(cv):
-            lignes.append({'Modèle': nom, 'Pli': pli + 1,
-                           **{m: abs(scores[f'test_{m}'][pli]) for m in MESURES}})
-    return pd.DataFrame(lignes)
+    # Standardisation recalculée sur chaque pli d'apprentissage.
+    pipeline = TransformedTargetRegressor(Pipeline([('echelle', StandardScaler()), ('modele', DummyRegressor())]),
+                                          func=np.log1p, inverse_func=np.expm1)
+    # La « grille » est la liste des modèles : tous les plis passent dans un seul groupe de processus.
+    grille = GridSearchCV(pipeline, {'regressor__modele': list(modeles.values())}, cv=cv, scoring=MESURES,
+                          refit=False, n_jobs=n_jobs, error_score='raise')
+    res = grille.fit(X, prix).cv_results_
+    # scikit-learn renvoie les erreurs en négatif (« plus grand = meilleur »), R² reste tel quel.
+    return pd.DataFrame([
+        {'Modèle': nom, 'Pli': pli + 1,
+         **{m: res[f'split{pli}_test_{m}'][i] * (-1 if s.startswith('neg_') else 1) for m, s in MESURES.items()}}
+        for i, nom in enumerate(modeles) for pli in range(cv)])
+
+
+def resumer(plis):
+    """Tableau Markdown « moyenne ± écart type » par modèle (ddof=0, comme le notebook)."""
+    formats = {'RMSE ($)': '{:,.0f}', 'MAE ($)': '{:,.0f}', 'R²': '{:.3f}', 'RMSE log': '{:.3f}'}
+    lignes = ['| Modèle | ' + ' | '.join(MESURES) + ' |', '|---' * (len(MESURES) + 1) + '|']
+    for nom, g in plis.groupby('Modèle', sort=False):
+        cases = [f'{formats[m].format(g[m].mean())} ± {formats[m].format(g[m].std(ddof=0))}' for m in MESURES]
+        # Notation française : 17 966 et 0,942
+        lignes.append(f'| {nom} | ' + ' | '.join(cases).replace(',', ' ').replace('.', ',') + ' |')
+    return '\n'.join(lignes)
 
 
 def main():
     X, prix = preparer(pd.read_csv(DOSSIER / 'train.csv'), pd.read_csv(DOSSIER / 'test.csv'))
     print(f'{X.shape[0]} maisons, {X.shape[1]} colonnes')
     plis = comparer(X, prix)
-    # ddof=0 : même écart type que le notebook (NumPy)
-    resume = plis.groupby('Modèle', sort=False)[list(MESURES)].agg(['mean', lambda s: s.std(ddof=0)])
-    print(resume.rename(columns={'<lambda_0>': 'écart type'}).round(4).to_string())
+    print(resumer(plis))
+    print('\nRMSE log par pli :')
+    print(plis.pivot(index='Modèle', columns='Pli', values='RMSE log').loc[list(MODELES)].round(4).to_string())
 
 
 if __name__ == '__main__':
