@@ -13,13 +13,16 @@ Prédiction du prix de vente de maisons (dataset *House Prices*, Ames, Iowa) par
 
 ## Résultats
 
-### Sur les 292 maisons de test (notebook)
+### Sur les 292 maisons de test (notebook et `evaluate_holdout.py`)
 
 | Modèle | RMSE ($) | MAE ($) | R² | RMSE log (CV 5 plis) |
 |---|---|---|---|---|
+| Référence (moyenne) | 75 775 | 57 012 | -0,039 | 0,399 |
 | Régression Ridge (α = 150) | 20 515 | 14 692 | 0,924 | 0,117 |
 | Forêt aléatoire (300 arbres) | 23 118 | 16 063 | 0,903 | 0,134 |
 | **Gradient Boosting** (500 arbres) | **17 966** | **12 825** | **0,942** | **0,115** |
+
+La dernière colonne vient de la validation croisée ; `evaluate_holdout.py` affiche à la place la RMSE log sur les 292 maisons (0,116, 0,141 et 0,117 pour les trois modèles).
 
 ### Validation croisée à 5 plis (`compare_models.py`)
 
@@ -37,21 +40,35 @@ La référence prédit la même valeur pour toutes les maisons : la moyenne des 
 - Le Gradient Boosting devance Ridge sur 4 plis sur 5 (RMSE log), avec un écart moyen (0,002) plus petit que la variation d'un pli à l'autre : les deux modèles sont très proches.
 - Limite : l'imputation, le choix des variables à transformer et l'encodage sont calculés une seule fois sur `train.csv` + `test.csv` (sans le prix), et α = 150 a été choisi sur des maisons qui servent aussi aux plis. Les scores peuvent donc être légèrement optimistes ; seule la standardisation est refaite à chaque pli.
 
+## Organisation du code
+
+Le notebook reste le rapport complet et s'exécute seul. Son prétraitement et ses modèles sont repris dans `src/` pour être utilisés sans Jupyter :
+
+| Fichier | Rôle |
+|---|---|
+| `src/pretraitement.py` | Partie 2 : nettoyage, nouvelles variables, encodage |
+| `src/modeles.py` | Partie 3 : les trois modèles et leurs réglages, plus la référence |
+| `src/evaluation.py` | Validation croisée, séparation 80/20 et tableaux de résultats |
+| `evaluate_holdout.py` | Tableau des 292 maisons de test, puis prix de `test.csv` dans `submission.csv` |
+| `compare_models.py` | Tableau de la validation croisée |
+
+L'exploration (partie 1), les graphiques et le choix de α restent dans le notebook.
+
 ## Exécuter
 
 Les données ne sont pas redistribuées (règles Kaggle). Télécharger `train.csv` et `test.csv` depuis
 [Kaggle — House Prices: Advanced Regression Techniques](https://www.kaggle.com/c/house-prices-advanced-regression-techniques/data), les placer à côté du notebook, puis :
 
 ```bash
-pip install numpy pandas matplotlib seaborn scikit-learn jupyter
+pip install -r requirements.txt
 jupyter notebook Projet_Data_Mining_House_Prices.ipynb
 ```
 
-Validation croisée seule (environ une minute), puis les tests, qui n'ont pas besoin des données Kaggle :
+Sans le notebook : évaluation sur les maisons de test (remplace `submission.csv`), validation croisée (environ une minute), puis les tests, qui n'ont pas besoin des données Kaggle :
 
 ```bash
+python evaluate_holdout.py
 python compare_models.py
-pip install pytest
 pytest
 ```
 
