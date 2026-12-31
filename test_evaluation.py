@@ -4,7 +4,7 @@ import pytest
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
 
-from compare_models import MESURES, comparer, resumer
+from src.evaluation import MESURES, comparer, resumer
 
 
 @pytest.fixture(scope='module')
